@@ -27,13 +27,36 @@ SCHEME_TO_PLATFORM = {
     "mysql": "mysql",
     "bigquery": "bigquery",
     "snowflake": "snowflake",
+    "redshift": "redshift",
+    "trino": "trino",
     "sqlserver": "mssql",
     "awsathena": "athena",
 }
 
 
+# Schemes whose authority legitimately contains `@`: ADLS Gen2 URIs are
+# `abfs://<filesystem>@<account>.dfs.core.windows.net/...`, so the part before the `@`
+# is the filesystem, not userinfo, and must survive both key building and log redaction.
+AUTHORITY_CONTAINS_AT = frozenset({"abfs", "abfss"})
+
+
 def platform_for_scheme(scheme: str) -> str:
     return SCHEME_TO_PLATFORM.get(scheme.lower(), scheme.lower())
+
+
+def strip_userinfo(scheme: str, authority: str) -> str:
+    """Authority without `login:password@`, for mapping keys, names and logs.
+
+    Airflow's `Connection.get_uri()` emits `type://login:password@host:port/schema` by
+    design. Left in, the userinfo defeats connection-mapping lookups (the configured key
+    carries no credentials) and lands secrets in dataset names and logs. Splitting on the
+    last `@` rather than using `urlparse().hostname` matters: hostname lowercases and
+    drops the port, both wrong for platforms where the authority is a name segment
+    (bigquery). ADLS schemes are exempt — see AUTHORITY_CONTAINS_AT.
+    """
+    if scheme.lower() in AUTHORITY_CONTAINS_AT:
+        return authority
+    return authority.rsplit("@", 1)[-1]
 
 
 def scheme_of(uri: object) -> str:
@@ -46,3 +69,20 @@ def scheme_of(uri: object) -> str:
     # Lowercased so dedup keys built from it are case-insensitive: S3:// and s3:// are the
     # same cause and should not warn twice.
     return str(uri).split("://", maxsplit=1)[0][:40].lower()
+
+
+def redact_userinfo(uri: object) -> str:
+    """Copy of a URI safe to log: `user:password@host` becomes `***@host`.
+
+    Airflow's `Connection.get_uri()` emits `type://login:password@host:port/schema` by
+    design, and asset URIs are user-authored, so any URI that reaches a log line must be
+    assumed to carry credentials. Coerces to `str` for the same reason as `scheme_of`.
+    """
+    s = str(uri)
+    scheme, sep, rest = s.partition("://")
+    if not sep or scheme.lower() in AUTHORITY_CONTAINS_AT:
+        return s
+    authority, slash, tail = rest.partition("/")
+    if "@" not in authority:
+        return s
+    return f"{scheme}{sep}***@{authority.rsplit('@', 1)[-1]}{slash}{tail}"

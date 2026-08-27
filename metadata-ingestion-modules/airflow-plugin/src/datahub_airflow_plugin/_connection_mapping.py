@@ -21,10 +21,18 @@ from datahub_airflow_plugin._config import (
 from datahub_airflow_plugin._platform_schemes import (
     SCHEME_TO_PLATFORM,
     platform_for_scheme,
+    redact_userinfo,
     scheme_of,
+    strip_userinfo,
 )
 
-__all__ = ["SCHEME_TO_PLATFORM", "platform_for_scheme", "scheme_of"]
+__all__ = [
+    "SCHEME_TO_PLATFORM",
+    "platform_for_scheme",
+    "redact_userinfo",
+    "scheme_of",
+    "strip_userinfo",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -51,13 +59,23 @@ class TableNaming(NamedTuple):
 #
 # Path-shaped platforms (s3, gcs, file, hdfs, adls) are deliberately absent: for those
 # the URI form already IS the connector's naming (`s3://bucket/key` -> `bucket/key`).
-# mssql/athena are absent for now — table-shaped too, but no Asset URIs for them have
-# been reported, and each needs its naming confirmed before being added.
+# Table-shaped platforms held back, each for a confirmed reason rather than a blanket one:
+# - mssql/athena: no Asset URIs for them have been reported, and each needs its naming
+#   confirmed before being added.
+# - databricks: naming is confirmed (`catalog.schema.table`, unity's
+#   TableReference.qualified_table_name) but the casing rule below would lowercase it,
+#   while the unity connector preserves case — adding it here would re-create the exact
+#   URN mismatch this table exists to fix. Needs a casing story first.
 TABLE_NAMING = {
     "snowflake": TableNaming(keep_authority=False, expected_segments=3),
     "postgres": TableNaming(keep_authority=False, expected_segments=3),
     "mysql": TableNaming(keep_authority=False, expected_segments=2),
     "bigquery": TableNaming(keep_authority=True, expected_segments=3),
+    # redshift names datasets `database.schema.table` (redshift.py:684) and lowercases
+    # like postgres; trino names `catalog.schema.table` (trino.py get_identifier) and
+    # folds unquoted identifiers to lowercase.
+    "redshift": TableNaming(keep_authority=False, expected_segments=3),
+    "trino": TableNaming(keep_authority=False, expected_segments=3),
 }
 
 
@@ -134,6 +152,7 @@ def resolve_default_database(
 
 
 def _warn_shape_once(uri: str, key: str, expected: int, got: int, urn: str) -> None:
+    uri = redact_userinfo(uri)
     warn_once(
         f"shape:{key}",
         "Airflow Asset %r produced %d name segments where %s datasets have %d, so the "

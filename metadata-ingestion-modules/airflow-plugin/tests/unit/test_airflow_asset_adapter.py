@@ -301,6 +301,10 @@ class TestUriSchemeToPlatform:
         assert URI_SCHEME_TO_PLATFORM["mysql"] == "mysql"
         assert URI_SCHEME_TO_PLATFORM["bigquery"] == "bigquery"
         assert URI_SCHEME_TO_PLATFORM["snowflake"] == "snowflake"
+        assert URI_SCHEME_TO_PLATFORM["redshift"] == "redshift"
+        assert URI_SCHEME_TO_PLATFORM["trino"] == "trino"
+        assert URI_SCHEME_TO_PLATFORM["sqlserver"] == "mssql"
+        assert URI_SCHEME_TO_PLATFORM["awsathena"] == "athena"
 
 
 class TestIsAirflowAssetAlias:

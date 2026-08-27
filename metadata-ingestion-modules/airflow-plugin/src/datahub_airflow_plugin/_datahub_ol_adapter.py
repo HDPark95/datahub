@@ -108,7 +108,9 @@ def translate_ol_to_datahub_urn(
     name = _sanitize_ol_dataset_name(ol_uri.name)
 
     scheme, *rest = namespace.split("://", maxsplit=1)
-    authority = rest[0] if rest else ""
+    # Strip userinfo for the same reason as the Asset adapter: a namespace carrying
+    # `user:password@` must still match the configured `platform://host:port` key.
+    authority = connection_mapping.strip_userinfo(scheme, rest[0] if rest else "")
 
     detail = connection_mapping.lookup(connections, scheme, authority)
     if detail is None:

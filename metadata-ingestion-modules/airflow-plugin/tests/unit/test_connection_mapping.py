@@ -535,3 +535,107 @@ def test_a_non_string_uri_does_not_raise():
 
     assert urns == []
     assert len(warnings) == 1, warnings
+
+
+# --- userinfo in the URI ---------------------------------------------------------
+#
+# Airflow's Connection.get_uri() emits `type://login:password@host:port/schema` by
+# design, so URIs carrying credentials are the normal case, not an edge case. The
+# userinfo must not defeat the mapping lookup (the configured key has no credentials),
+# must never become part of a dataset name, and must never reach a log line.
+
+
+def test_userinfo_does_not_defeat_the_mapping():
+    urn = translate_airflow_asset_to_urn(
+        FakeAsset("postgresql://airflow:secret@db.host:5432/mydb/public/t"),
+        connections={
+            "postgres://db.host:5432": AssetConnectionDetail(
+                platform_instance="analytics_pg"
+            )
+        },
+    )
+
+    assert urn == _urn("postgres", "mydb.public.t", instance="analytics_pg")
+
+
+def test_userinfo_never_reaches_the_dataset_name():
+    """Path-shaped schemes keep the authority in the name; the credentials must not
+    come with it."""
+    urn = translate_airflow_asset_to_urn(FakeAsset("iceberg://user:pw@catalog/tbl"))
+
+    assert urn == _urn("iceberg", "catalog/tbl")
+
+
+def test_ol_namespace_with_userinfo_still_matches_the_mapping():
+    urn = translate_ol_to_datahub_urn(
+        OpenLineageDataset(
+            namespace="postgres://airflow:secret@db.host:5432", name="mydb.public.t"
+        ),
+        connections={
+            "postgres://db.host:5432": AssetConnectionDetail(
+                platform_instance="analytics_pg"
+            )
+        },
+    )
+
+    assert urn == _urn("postgres", "mydb.public.t", instance="analytics_pg")
+
+
+def test_credentials_are_redacted_from_warnings():
+    """The shape warning names the offending URI to stay actionable; it must do so
+    with the userinfo redacted, not verbatim."""
+    _reset_warning_dedup()
+
+    # Two segments where postgres expects three -> shape warning fires.
+    _, warnings = _count_warnings(
+        [Asset("postgresql://airflow:secret@db.host:5432/mydb/t")]
+    )
+
+    assert warnings
+    assert all("secret" not in w for w in warnings), warnings
+    assert any("***@db.host:5432" in w for w in warnings), warnings
+
+
+# --- redshift / trino ------------------------------------------------------------
+#
+# Table-shaped by the same standard as the original four: redshift names datasets
+# `database.schema.table` (redshift.py) and trino `catalog.schema.table` (trino.py's
+# get_identifier), and both fold unquoted identifiers to lowercase. databricks is
+# deliberately NOT included: unity preserves identifier case, so the shared casing rule
+# would re-create the very mismatch this module fixes.
+
+
+def test_unmapped_redshift_uri_derives_the_warehouse_naming():
+    urn = translate_airflow_asset_to_urn(
+        FakeAsset("redshift://cluster.host:5439/dev/PUBLIC/t")
+    )
+
+    assert urn == _urn("redshift", "dev.public.t")
+
+
+def test_unmapped_trino_uri_derives_the_warehouse_naming():
+    urn = translate_airflow_asset_to_urn(
+        FakeAsset("trino://host:8080/hive/logs/EVENTS")
+    )
+
+    assert urn == _urn("trino", "hive.logs.events")
+
+
+def test_databricks_uri_is_not_restructured():
+    """Documents the hold-back: until the casing story exists, databricks URIs pass
+    through in URI form rather than being lowercased into a URN unity would never emit."""
+    urn = translate_airflow_asset_to_urn(
+        FakeAsset("databricks://host/Main/Sales/Orders")
+    )
+
+    assert urn == _urn("databricks", "host/Main/Sales/Orders")
+
+
+def test_adls_authority_keeps_its_filesystem_segment():
+    """ADLS Gen2 URIs are `abfs://<filesystem>@<account>/...` — the `@` is structural,
+    not userinfo, and stripping it would rename every ADLS dataset."""
+    urn = translate_airflow_asset_to_urn(
+        FakeAsset("abfs://container@account.dfs.core.windows.net/path/file.json")
+    )
+
+    assert urn == _urn("adls", "container@account.dfs.core.windows.net/path/file.json")

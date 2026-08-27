@@ -158,17 +158,21 @@ task = BashOperator(
 
 The plugin maps URI schemes to DataHub platforms:
 
-| URI Scheme            | DataHub Platform | Dataset name derived from the URI  |
-| --------------------- | ---------------- | ---------------------------------- |
-| `s3://`, `s3a://`     | s3               | `bucket/key` (URI form, case kept) |
-| `gs://`, `gcs://`     | gcs              | `bucket/key` (URI form, case kept) |
-| `file://`             | file             | `path/to/file` (case kept)         |
-| `hdfs://`             | hdfs             | `namenode/path` (case kept)        |
-| `abfs://`, `abfss://` | adls             | `container/path` (case kept)       |
-| `snowflake://`        | snowflake        | `db.schema.table`, **lowercased**  |
-| `postgresql://`       | postgres         | `db.schema.table`, **lowercased**  |
-| `mysql://`            | mysql            | `db.table`, **lowercased**         |
-| `bigquery://`         | bigquery         | `project.dataset.table`, case kept |
+| URI Scheme            | DataHub Platform | Dataset name derived from the URI       |
+| --------------------- | ---------------- | --------------------------------------- |
+| `s3://`, `s3a://`     | s3               | `bucket/key` (URI form, case kept)      |
+| `gs://`, `gcs://`     | gcs              | `bucket/key` (URI form, case kept)      |
+| `file://`             | file             | `path/to/file` (case kept)              |
+| `hdfs://`             | hdfs             | `namenode/path` (case kept)             |
+| `abfs://`, `abfss://` | adls             | `container/path` (case kept)            |
+| `snowflake://`        | snowflake        | `db.schema.table`, **lowercased**       |
+| `postgresql://`       | postgres         | `db.schema.table`, **lowercased**       |
+| `mysql://`            | mysql            | `db.table`, **lowercased**              |
+| `bigquery://`         | bigquery         | `project.dataset.table`, case kept      |
+| `redshift://`         | redshift         | `db.schema.table`, **lowercased**       |
+| `trino://`            | trino            | `catalog.schema.table`, **lowercased**  |
+| `sqlserver://`        | mssql            | URI form, case kept (not restructured)  |
+| `awsathena://`        | athena           | URI form, case kept (not restructured)  |
 
 Plain name assets (e.g., from the `@asset` decorator) default to the `airflow` platform.
 
@@ -183,7 +187,17 @@ convention, which the plugin reproduces from the URI alone:
 - **Casing follows the platform**, using the same rule DataHub's SQL parser applies
   (`PLATFORMS_WITH_CASE_SENSITIVE_TABLES`), so all three of the plugin's writers —
   Asset URIs, OpenLineage facets and SQL parsing — agree. Case-insensitive platforms
-  (snowflake, postgres, mysql) are lowercased; case-sensitive ones (bigquery) are not.
+  (snowflake, postgres, mysql, redshift, trino) are lowercased; case-sensitive ones
+  (bigquery) are not.
+- **Credentials never leak.** Airflow's `Connection.get_uri()` puts `login:password@`
+  before the host, so URIs are matched against connection mappings with the userinfo
+  stripped, dataset names never include it, and it is redacted from every log line.
+
+Some table-shaped schemes are deliberately **not restructured yet**: `sqlserver://` and
+`awsathena://` (naming unconfirmed — they map to the right platform but keep the URI form
+as the name), and `databricks://` (the connector preserves identifier case, so the casing
+rule above would mis-key it). For those, use a DataHub-native inlet/outlet or a `platform`
+override in the connection mapping.
 
 The one thing a URI cannot carry is `platform_instance`. If your warehouse recipe sets one,
 map the connection (below) so the URNs line up. If a warehouse URI has an unexpected number

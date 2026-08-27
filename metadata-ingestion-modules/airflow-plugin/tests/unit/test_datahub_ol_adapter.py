@@ -199,11 +199,13 @@ class TestSanitizeOlDatasetName:
         # produced URN must contain the original name segment, never "" — an
         # empty name produces an unsearchable, untyped dataset entity that is
         # strictly worse than the orphan we were trying to fix.
+        # oracle: a platform outside TABLE_NAMING, so no casing rule rewrites the
+        # kept-verbatim name this test is about (redshift now folds to lowercase).
         urn = translate_ol_to_datahub_urn(
-            OpenLineageDataset(namespace="redshift://h:5439", name="None.None"),
+            OpenLineageDataset(namespace="oracle://h:1521", name="None.None"),
             env="PROD",
         )
-        assert urn == ("urn:li:dataset:(urn:li:dataPlatform:redshift,None.None,PROD)")
+        assert urn == ("urn:li:dataset:(urn:li:dataPlatform:oracle,None.None,PROD)")
         # And critically: no empty-name URN.
         assert ",,PROD)" not in urn
 

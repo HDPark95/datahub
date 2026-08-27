@@ -115,14 +115,17 @@ def translate_airflow_asset_to_urn(
             f"unparseable:{connection_mapping.scheme_of(uri)}",
             "Failed to parse Airflow asset URI %r: %s. This asset is excluded from "
             "lineage; further unparseable %s:// URIs are not reported again.",
-            uri,
+            connection_mapping.redact_userinfo(uri),
             e,
             connection_mapping.scheme_of(uri),
         )
         return None
 
     scheme = parsed.scheme.lower() if parsed.scheme else ""
-    detail = connection_mapping.lookup(connections, scheme, parsed.netloc)
+    # `parsed.netloc` keeps `login:password@`, which would defeat the connection-mapping
+    # lookup and land credentials in keys and names — see strip_userinfo.
+    authority = connection_mapping.strip_userinfo(scheme, parsed.netloc)
+    detail = connection_mapping.lookup(connections, scheme, authority)
 
     if scheme and connection_mapping.is_table_shaped(scheme):
         # `<database>.<schema>.<table>` platforms need the URI restructured rather than
@@ -135,20 +138,20 @@ def translate_airflow_asset_to_urn(
         urn = connection_mapping.build_table_urn(
             platform=platform,
             scheme_platform=scheme_platform,
-            authority=parsed.netloc,
+            authority=authority,
             path_segments=parsed.path.split("/"),
             detail=detail,
             env=env,
             uri=uri,
-            key=connection_mapping.connection_key(scheme, parsed.netloc),
+            key=connection_mapping.connection_key(scheme, authority),
         )
         if urn is None:
             connection_mapping.warn_once(
-                f"no-table-path:{connection_mapping.connection_key(scheme, parsed.netloc)}",
+                f"no-table-path:{connection_mapping.connection_key(scheme, authority)}",
                 "Airflow asset URI %r has no table path after the connection authority, "
                 "so no dataset name could be built. Excluded from lineage; further "
                 "assets on this connection with the same problem are not reported again.",
-                uri,
+                connection_mapping.redact_userinfo(uri),
             )
         return urn
 
@@ -157,12 +160,14 @@ def translate_airflow_asset_to_urn(
             scheme, scheme
         )
         # Build dataset name from URI components
-        if parsed.netloc:
+        if authority:
             # strip() removes both the leading slash that urlsplit puts between
             # netloc and path, and any trailing slash that Airflow's _sanitize_uri
             # injects for netloc-only URIs (e.g. iceberg://catalog → stored as
             # iceberg://catalog/ → name should be "catalog", not "catalog/").
-            name = f"{parsed.netloc}{parsed.path}".strip("/")
+            # `authority`, not `parsed.netloc`: credentials must not become part
+            # of a dataset name, which is stored and displayed.
+            name = f"{authority}{parsed.path}".strip("/")
         else:
             name = parsed.path.strip("/")
     else:
@@ -178,7 +183,7 @@ def translate_airflow_asset_to_urn(
             "Airflow asset URI %r has a scheme but no name after it, so no dataset name "
             "could be built. Excluded from lineage; further %s:// URIs with the same "
             "problem are not reported again.",
-            uri,
+            connection_mapping.redact_userinfo(uri),
             connection_mapping.scheme_of(uri),
         )
         return None
@@ -197,7 +202,8 @@ def translate_airflow_asset_to_urn(
     except Exception as e:
         logger.warning(
             f"Failed to create DataHub URN for Airflow asset: {e}. "
-            f"URI: '{uri}', platform: '{platform}', name: '{name}'. "
+            f"URI: '{connection_mapping.redact_userinfo(uri)}', "
+            f"platform: '{platform}', name: '{name}'. "
             f"This asset will be excluded from lineage."
         )
         return None
